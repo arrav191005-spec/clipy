@@ -356,6 +356,57 @@ describe("grouping", () => {
     expect(segs[0].end).toBeLessThanOrEqual(segs[1].start);
   });
 
+  it("never emits a punctuation-only segment", () => {
+    // Regression: a punctuation token arriving when no word is open used to
+    // start its own segment (e.g. { text: "." }) and split a sentence.
+    expect(groupTokensIntoSegments([".", " Hello", " world"], [0, 2, 2.3]).map((s) => s.text)).toEqual(["Hello world"]);
+    expect(groupTokensIntoSegments([".", "hello", " world"], [0, 0.1, 0.2]).map((s) => s.text)).toEqual([".hello world"]);
+    expect(groupTokensIntoSegments(["."], [0])).toEqual([]);
+    expect(groupTokensIntoSegments([","], [0])).toEqual([]);
+    expect(groupTokensIntoSegments(["!"], [0])).toEqual([]);
+    expect(groupTokensIntoSegments(["?"], [0])).toEqual([]);
+    expect(groupTokensIntoSegments([".", ","], [0, 0.1])).toEqual([]);
+    expect(groupTokensIntoSegments(["(", ")"], [0, 0.1])).toEqual([]);
+    expect(groupTokensIntoSegments(["[", "]"], [0, 0.1])).toEqual([]);
+    expect(groupTokensIntoSegments(["\u201c", "\u201d"], [0, 0.1])).toEqual([]);
+    expect(groupTokensIntoSegments(["\u00a1", "\u00bf"], [0, 0.1])).toEqual([]);
+    expect(groupTokensIntoSegments(["\u3002", "\uff01"], [0, 0.1])).toEqual([]);
+  });
+
+  it("keeps valid opening punctuation, trailing punctuation, symbols and Unicode", () => {
+    expect(groupTokensIntoSegments(["(", "hello", " world", ")"], [0, 0.1, 0.2, 0.3]).map((s) => s.text)).toEqual(["(hello world)"]);
+    expect(groupTokensIntoSegments(["[", "hello", " world", "]"], [0, 0.1, 0.2, 0.3]).map((s) => s.text)).toEqual(["[hello world]"]);
+    expect(groupTokensIntoSegments(["\u201c", "hello", " world", "\u201d"], [0, 0.1, 0.2, 0.3]).map((s) => s.text)).toEqual(["\u201chello world\u201d"]);
+    expect(groupTokensIntoSegments(["'", "hello", " world", "'"], [0, 0.1, 0.2, 0.3]).map((s) => s.text)).toEqual(["'hello world'"]);
+    expect(groupTokensIntoSegments(["\u00a1", "hola", " mundo", "!"], [0, 0.1, 0.2, 0.3]).map((s) => s.text)).toEqual(["\u00a1hola mundo!"]);
+    expect(groupTokensIntoSegments(["\u00bf", "hola", " mundo", "?"], [0, 0.1, 0.2, 0.3]).map((s) => s.text)).toEqual(["\u00bfhola mundo?"]);
+    expect(groupTokensIntoSegments(["hello", " world", "."], [0, 0.1, 0.2]).map((s) => s.text)).toEqual(["hello world."]);
+    expect(groupTokensIntoSegments(["hello", " world", ","], [0, 0.1, 0.2]).map((s) => s.text)).toEqual(["hello world,"]);
+    expect(groupTokensIntoSegments(["hello", " world", "!"], [0, 0.1, 0.2]).map((s) => s.text)).toEqual(["hello world!"]);
+    expect(groupTokensIntoSegments(["hello", " world", "?"], [0, 0.1, 0.2]).map((s) => s.text)).toEqual(["hello world?"]);
+    expect(groupTokensIntoSegments(["hello", " world", "\u2026"], [0, 0.1, 0.2]).map((s) => s.text)).toEqual(["hello world\u2026"]);
+    expect(groupTokensIntoSegments(["hello", " world", ".", "\u201d"], [0, 0.1, 0.2, 0.3]).map((s) => s.text)).toEqual(["hello world.\u201d"]);
+    expect(groupTokensIntoSegments(["done.", ")"], [0, 0.1]).map((s) => s.text)).toEqual(["done.)"]);
+  });
+
+  it("keeps meaningful symbols and Unicode text", () => {
+    const symbols = ["C++", "C#", "#tag", "->", "=>", "@mention", "$5", "100%", "a&b", "snake_case", "a-b", "a*b", "a=b", "x->y", "a/b", "a\\b", "a|b", "a^b", "a~b", "<tag>", "+", "$", "=", "<", ">", "|", "~", "^", "`", "\u2192", "\u00d7", "\u00b0", "\u00b1", "\u221e", "\u221a", "\u20ac", "\u00a9", "\u00ae", "\u2122"];
+    const words = ["h\u00e9llo", "caf\u00e9", "na\u00efve", "\u041c\u043e\u0441\u043a\u0432\u0430", "\u0395\u03bb\u03bb\u03b7\u03bd\u03b9\u03ba\u03ac", "\u4f60\u597d", "\u3053\u3093\u306b\u3061\u306f", "\ud83d\ude00", "\uff11\uff12\uff13", "e\u0301"];
+    for (const tok of symbols) expect(groupTokensIntoSegments([tok], [0])).toEqual([{ start: 0, end: 0.4, text: tok }]);
+    const segs = groupTokensIntoSegments(words.flatMap((w, i) => [i % 2 ? w : " " + w]), words.map((_, i) => i * 0.1));
+    expect(segs.some((s) => s.text.length > 0)).toBe(true);
+    for (const w of words) expect(segs.map((s) => s.text).join(" ")).toContain(w.trim());
+  });
+
+  it("preserves timestamps around punctuation-only removal", () => {
+    const segs = groupTokensIntoSegments([".", " Hello", " world"], [0, 2, 2.3]);
+    expect(segs).toEqual([{ start: 2, end: 2.3 + 0.4, text: "Hello world" }]);
+    const paused = groupTokensIntoSegments([" Done", ".", " Next"], [1.0, 2.5, 2.6]);
+    expect(paused.map((s) => s.text)).toEqual(["Done.", "Next"]);
+    expect(paused[0].start).toBe(1.0);
+    expect(paused[1].start).toBe(2.6);
+  });
+
   it("keeps a full stop emitted after the pause with its sentence", () => {
     const segs = groupTokensIntoSegments([" Done", ".", " Next"], [1.0, 2.5, 2.6]);
     expect(segs.map((s) => s.text)).toEqual(["Done.", "Next"]);

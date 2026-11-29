@@ -222,6 +222,8 @@ const TOKEN_TAIL_SEC = 0.4;
  * after the pause that follows it), and a long run is only split where a new
  * word begins.
  */
+const HAS_WORD = /[\p{L}\p{N}\p{S}]/u;
+
 export function groupTokensIntoSegments(tokens: string[], timestamps: number[]): RelativeSegment[] {
   const segs: RelativeSegment[] = [];
   let cur: string[] = [];
@@ -229,7 +231,9 @@ export function groupTokensIntoSegments(tokens: string[], timestamps: number[]):
   let prev = segStart;
   const flush = () => {
     const text = cur.join("").replace(/\s+/g, " ").trim();
-    if (text) segs.push({ start: segStart, end: Math.max(prev + TOKEN_TAIL_SEC, segStart), text });
+    // Punctuation never starts a segment, so a unit with no letter, number or
+    // symbol is not emitted as its own segment.
+    if (text && HAS_WORD.test(text)) segs.push({ start: segStart, end: Math.max(prev + TOKEN_TAIL_SEC, segStart), text });
     cur = [];
   };
   for (let i = 0; i < tokens.length; i++) {
